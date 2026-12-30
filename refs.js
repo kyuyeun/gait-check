@@ -1,6 +1,6 @@
 // Every number here was read from the cited paper (or, for Bohannon, a University of
 // Toronto reproduction of its table) on 29 December 2026.
-import { ratio } from './gait.js';
+import { ratio } from './gait.js?v=2';
 
 export const AGES = ['20-29', '30-39', '40-49', '50-59', '60-69', '70-74', '75-79', '80-84', '85+'];
 
@@ -29,16 +29,36 @@ export const SOURCES = [
   ['Stenum 2021, PLoS Comput Biol 17:e1008935', 'Video pose estimation vs motion capture, healthy adults, OpenPose: step time error 0.02 s; hip, knee, ankle 4.0, 5.6, 7.4 degrees. This app uses a different, smaller model that has not been validated.', '33891585'],
 ];
 
+// Nothing about a person is assumed: both stay null until someone chooses them.
+export const newPerson = () => ({ sex: null, age: null });
+
+export const describePerson = ({ sex, age }) =>
+  `${sex === 'M' ? 'Male' : sex === 'F' ? 'Female' : 'Sex not chosen'}, ${age ? `age ${age}` : 'age not chosen'}`;
+
+export function headline({ flags, measured, person }) {
+  if (flags) return `${flags} item${flags > 1 ? 's' : ''} to review`;
+  if (!measured) return 'Not enough to evaluate';
+  if (!person.sex || !person.age) return 'No flags, some comparisons skipped';
+  return 'No flags in what was measured';
+}
+
 export function speedReport(speed, patient) {
-  const norm = SPEED[patient.sex][AGES.indexOf(patient.age)];
-  const older = AGES.indexOf(patient.age) >= AGES.indexOf('70-74');
+  const ageIndex = AGES.indexOf(patient.age); // -1 when not chosen
+  const norm = SPEED[patient.sex]?.[ageIndex];
   const lines = [{
     title: `Speed ${speed.toFixed(2)} m/s`,
-    text: `${Math.round((100 * speed) / norm)}% of the ${norm.toFixed(2)} m/s average for ${patient.sex === 'M' ? 'men' : 'women'} ${patient.age} (Bohannon 2011).`,
+    text: norm
+      ? `${Math.round((100 * speed) / norm)}% of the ${norm.toFixed(2)} m/s average for ${patient.sex === 'M' ? 'men' : 'women'} ${patient.age} (Bohannon 2011).`
+      : 'Not compared with an average. That needs both sex and age range.',
   }];
   const flags = [];
+  const change = { title: 'Tracking change', text: 'Between visits, 0.05 m/s is a small meaningful change and 0.10 m/s substantial (Perera 2006, older adults).' };
+  if (ageIndex < 0) {
+    lines.push({ title: 'Speed cutoffs not applied', text: 'The 0.8 and 1.0 m/s cutoffs come from older adults. Choose an age range to apply them.' }, change);
+    return { lines, flags };
+  }
   // Survival and sarcopenia evidence is from older adults.
-  const oldEnough = older || patient.age === '60-69';
+  const oldEnough = ageIndex >= AGES.indexOf('60-69');
   if (speed <= 0.8) flags.push({
     title: 'Slow walking speed',
     text: oldEnough
@@ -50,7 +70,7 @@ export function speedReport(speed, patient) {
   });
   else if (speed < 1.0 && oldEnough) lines.push({ title: 'Between 0.8 and 1.0 m/s', text: 'Above the 0.8 cutoff, below the 1.0 m/s linked with better than expected survival after 65 (Studenski 2011).' });
   else if (speed >= 1.0 && oldEnough) lines.push({ title: '1.0 m/s or more', text: 'In adults 65+, linked with longer than expected survival (Studenski 2011).' });
-  lines.push({ title: 'Tracking change', text: 'Between visits, 0.05 m/s is a small meaningful change and 0.10 m/s substantial (Perera 2006, older adults).' });
+  lines.push(change);
   return { lines, flags };
 }
 
@@ -62,12 +82,14 @@ export function gaitReport(r, patient) {
   const notes = r.problems.slice();
 
   if (r.cadence) {
-    const c = CADENCE[patient.sex][patient.age];
+    const c = CADENCE[patient.sex]?.[patient.age];
     lines.push({
       title: `Cadence ${Math.round(r.cadence)} steps/min`,
       text: c
         ? `Healthy ${patient.sex === 'M' ? 'men' : 'women'} ${patient.age}: ${c[0]} ± ${c[1]} (Hollman 2011).`
-        : 'No reference range loaded for this age.',
+        : patient.sex && patient.age
+          ? 'No reference range loaded for this age.'
+          : 'Not compared. That needs sex and age (ranges start at 70).',
     });
     if (c && Math.abs(r.cadence - c[0]) > 2 * c[1]) flags.push({
       title: `Cadence ${r.cadence > c[0] ? 'high' : 'low'} for age`,
@@ -89,13 +111,16 @@ export function gaitReport(r, patient) {
     const enough = r.sidesReliable && r.left[count] >= 4 && r.right[count] >= 4;
     // A difference smaller than one video frame cannot be resolved.
     const resolvable = unit !== 's' || Math.abs(L - R) > 1 / r.fps;
+    // Nor can one that the step-to-step scatter could explain (2.5 standard errors).
+    const clear = Math.abs(L - R) > 2.5 * Math.hypot(r.left.err[key] ?? Infinity, r.right.err[key] ?? Infinity);
+    const over = q > CUTOFF[key];
     lines.push({
       title: `${name} L ${fmt(L)} / R ${fmt(R)} ${unit === 's' ? 's' : ''}`.trim(),
       text: enough
-        ? `Symmetry ratio ${fmt(q)} (healthy cutoff ${CUTOFF[key]}, Patterson 2010).`
+        ? `Symmetry ratio ${fmt(q)} (healthy cutoff ${CUTOFF[key]}, Patterson 2010).${over && !(resolvable && clear) ? ' Over the cutoff, but too close to measurement error to call. Film again.' : ''}`
         : `Ratio ${fmt(q)}. Too few clean cycles to judge.`,
     });
-    if (enough && resolvable && q > CUTOFF[key]) flags.push({
+    if (enough && resolvable && clear && over) flags.push({
       title: `${name} asymmetry`,
       text: `${L > R ? 'Left' : 'Right'} is longer, ratio ${fmt(q)}. The cutoff came from a pressure walkway, so confirm on a second recording.`,
       next: 'Ask about pain and history; compare strength and range of motion side to side.',
@@ -109,7 +134,7 @@ export function gaitReport(r, patient) {
     text: 'Rough estimate; the far leg is partly hidden. No pass/fail cutoff is applied. Film from both sides to compare.',
   });
   if (r.trunkLean != null) lines.push({
-    title: `Trunk lean ${fmt(r.trunkLean, 0)}° ${r.trunkLean >= 0 ? 'forward' : 'backward'}`,
+    title: `Trunk lean ${fmt(Math.abs(r.trunkLean), 0)}° ${r.trunkLean >= 0 ? 'forward' : 'backward'}`,
     text: 'Rough estimate; tilting your head changes it. No cutoff applied.',
   });
   return { lines, flags, notes };

@@ -1,6 +1,11 @@
 // Side-view gait measurements from pose landmarks. Pure functions, no DOM.
-// Gait events follow the coordinate method of Zeni et al. 2008: heel strike is the
-// heel's furthest point ahead of the hips, toe-off the toe's furthest point behind.
+// Steps (and so cadence) are counted each time the two heels are furthest apart,
+// which needs no left/right identity and is unaffected by the whole picture moving.
+// Left/right timing follows the coordinate method of Zeni et al. 2008: heel strike is
+// the heel's furthest point ahead of the hips, toe-off the toe's furthest point behind.
+// The step counter is an engineering choice and has not been validated on real walkers.
+
+export const MIN_STEPS = 4;
 
 export const LM = {
   L: { shoulder: 11, hip: 23, knee: 25, ankle: 27, heel: 29, toe: 31 },
@@ -8,6 +13,12 @@ export const LM = {
 };
 
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
+// Standard error of the mean: how far the average could be off, given the scatter.
+const stdErr = (a) => {
+  if (a.length < 2) return null;
+  const m = mean(a);
+  return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1) / a.length);
+};
 const median = (a) => {
   if (!a.length) return null;
   const s = [...a].sort((x, y) => x - y);
@@ -29,12 +40,21 @@ export function angle(a, b, c) {
   return (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
 }
 
+const CORE = [23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+
+// Which part of a whole person is outside the picture, if any.
+function cutOff(lm) {
+  if ([0, 11, 12].some((i) => lm[i].y <= 0)) return 'head';
+  if (CORE.some((i) => lm[i].y >= 1)) return 'feet';
+  if ([0, 11, 12, ...CORE].some((i) => lm[i].x <= -0.01 || lm[i].x >= 1.01)) return 'side';
+  return null;
+}
+
 // frame: { t: seconds, lm: 33 landmarks in normalized image coords | null, w, h }
 function toPixels(f) {
   if (!f.lm) return null;
   const p = f.lm.map((q) => ({ x: q.x * f.w, y: q.y * f.h, v: q.visibility ?? 1 }));
-  const core = [23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
-  if (mean(core.map((i) => p[i].v)) < 0.5) return null;
+  if (mean(CORE.map((i) => p[i].v)) < 0.5) return null;
   const mid = (i, j) => ({ x: (p[i].x + p[j].x) / 2, y: (p[i].y + p[j].y) / 2 });
   const hip = mid(23, 24);
   const shoulder = mid(11, 12);
@@ -48,11 +68,24 @@ function toPixels(f) {
 
   // The model guesses at body parts it cannot see, so reject frames that are not
   // a whole, plausibly proportioned, upright person.
-  const inFrame = [0, 11, 12, ...core].every((i) => f.lm[i].x > -0.01 && f.lm[i].x < 1.01 && f.lm[i].y > 0 && f.lm[i].y < 1);
+  const cut = cutOff(f.lm);
   const torso = Math.hypot(shoulder.x - hip.x, shoulder.y - hip.y) / leg;
   const upright = Math.max(p[27].y, p[28].y) - hip.y > 0.75 * leg && shoulder.y < hip.y;
   const knees = ['L', 'R'].every((s) => 180 - angle(p[LM[s].hip], p[LM[s].knee], p[LM[s].ankle]) < 100);
-  return { t: f.t, p, hip, shoulder, leg, facing, ok: inFrame && upright && knees && torso > 0.35 && torso < 0.95 };
+  const shaped = upright && knees && torso > 0.35 && torso < 0.95;
+  const issue = cut ?? (shaped ? null : 'posture');
+  return { t: f.t, h: f.h, p, hip, shoulder, leg, facing, issue, ok: !issue };
+}
+
+// Live advice while lining up the shot: 'ok', 'nobody', 'head', 'feet', 'side', 'far' or 'posture'.
+export function framing(lm, w, h) {
+  if (!lm) return 'nobody';
+  const cut = cutOff(lm);
+  if (cut) return cut;
+  const f = toPixels({ t: 0, lm, w, h });
+  if (!f) return 'nobody';
+  if (f.leg < 0.11 * h) return 'far';
+  return f.issue ?? 'ok';
 }
 
 // Frames that pass the checks above and whose leg length agrees with their neighbors.
@@ -103,13 +136,72 @@ export function peaks(t, v, prom, gap) {
   return kept.sort((a, b) => a.t - b.t);
 }
 
+// Times between moments when the heels are furthest apart, within one stretch.
+function stepIntervals(fs) {
+  const t = fs.map((f) => f.t);
+  const apart = smooth(smooth(fs.map((f) => Math.abs(f.p[LM.L.heel].x - f.p[LM.R.heel].x) / f.leg)));
+  // 0.2 leg lengths is the smallest rise that gave no false steps for a simulated person
+  // standing still in a badly shaking picture. Steps under about 0.3 leg lengths can be missed.
+  const tops = peaks(t, apart, 0.2, 0.3).filter((pk) => pk.v >= 0.25);
+  const out = [];
+  for (let i = 1; i < tops.length; i++) {
+    const [a, b] = [tops[i - 1], tops[i]];
+    const dt = b.t - a.t;
+    // A lost stretch of video can hide a step, so do not time across one.
+    const lost = t.slice(a.i, b.i + 1).some((x, j, all) => j && x - all[j - 1] > 0.2);
+    if (!lost && dt > 0.25 && dt < 1.2) out.push(dt);
+  }
+  return out;
+}
+
+// Counts moments where the tracker appears to have traded the left and right legs:
+// each heel jumps to where the other one was expected.
+function legSwaps(fs) {
+  const rel = fs.map((f) => ['L', 'R'].map((s) => (f.p[LM[s].heel].x - f.hip.x) / f.leg));
+  let swaps = 0;
+  for (let i = 2; i < fs.length; i++) {
+    const dt = fs[i].t - fs[i - 1].t;
+    const before = fs[i - 1].t - fs[i - 2].t;
+    if (dt > 0.15 || before > 0.15) continue;
+    const [pl, pr] = [0, 1].map((s) => rel[i - 1][s] + ((rel[i - 1][s] - rel[i - 2][s]) * dt) / before);
+    const [l, r] = rel[i];
+    const keep = Math.abs(l - pl) + Math.abs(r - pr);
+    const trade = Math.abs(r - pl) + Math.abs(l - pr);
+    if (keep > 0.35 && trade < 0.5 * keep) swaps++;
+  }
+  return swaps;
+}
+
+// How much the picture jumped about, from the hips' acceleration (leg lengths per s²).
+function jumpiness(fs) {
+  const out = [];
+  let a = 0;
+  for (let i = 1; i < fs.length - 1; i++) {
+    while (fs[i].t - fs[a + 1]?.t >= 0.1) a++;
+    let b = i + 1;
+    while (b < fs.length - 1 && fs[b].t - fs[i].t < 0.1) b++;
+    const h1 = fs[i].t - fs[a].t;
+    const h2 = fs[b].t - fs[i].t;
+    if (h1 > 0.2 || h2 > 0.2 || h1 <= 0) continue;
+    const acc = (k) => (2 * ((fs[b].hip[k] - fs[i].hip[k]) / h2 - (fs[i].hip[k] - fs[a].hip[k]) / h1)) / (h1 + h2) / fs[i].leg;
+    out.push(Math.hypot(acc('x'), acc('y')));
+  }
+  return median(out) ?? 0;
+}
+
 export function analyze(frames) {
   const seen = frames.map(toPixels).filter(Boolean);
   const good = usableFrames(seen);
-  const quality = seen.length ? good.length / seen.length : 0;
+  // Walking in and out of the side of the view is expected, so those frames are
+  // neither measured nor counted as tracking failures.
+  const atSide = seen.filter((f) => f.issue === 'side').length;
+  const inView = seen.length - atSide;
+  const quality = inView ? good.length / inView : 0;
   const segs = segments(good);
   const acc = { L: blank(), R: blank() };
   const stepTimes = [];
+  const changes = []; // step-to-step change, comparing like with like so a limp is not noise
+  let swaps = 0;
   const lean = [];
   let strikes = 0;
   let alternating = 0;
@@ -118,6 +210,10 @@ export function analyze(frames) {
   for (const seg of segs) {
     const fs = seg.frames;
     const t = fs.map((f) => f.t);
+    const steps = stepIntervals(fs);
+    stepTimes.push(...steps);
+    for (let i = 2; i < steps.length; i++) changes.push(Math.abs(steps[i] - steps[i - 2]));
+    swaps += legSwaps(fs);
     const events = [];
     for (const side of ['L', 'R']) {
       const k = LM[side];
@@ -149,10 +245,7 @@ export function analyze(frames) {
       const dt = events[i].t - events[i - 1].t;
       if (events[i].side === events[i - 1].side) continue;
       alternating++;
-      if (dt > 0.25 && dt < 1.2) {
-        stepTimes.push(dt);
-        acc[events[i].side].step.push(dt);
-      }
+      if (dt > 0.25 && dt < 1.2) acc[events[i].side].step.push(dt);
     }
     for (const f of fs) {
       lean.push((Math.atan2(seg.dir * (f.shoulder.x - f.hip.x), f.hip.y - f.shoulder.y) * 180) / Math.PI);
@@ -170,42 +263,62 @@ export function analyze(frames) {
     swing: mean(a.swing),
     stepTime: mean(a.step),
     stepLen: mean(a.stepLen),
+    err: { stance: stdErr(a.stance), swing: stdErr(a.swing), stepLen: stdErr(a.stepLen) },
     kneeFlex: percentile(a.knee, 0.95),
     n: Math.min(a.stance.length, a.swing.length),
     nStep: a.step.length,
   });
 
-  // Typical distance of each side's step times from their own median. Large values
-  // mean the events are noise, not walking.
-  const jitter = Math.max(...['L', 'R'].map((s) => {
-    const m = median(acc[s].step);
-    return m ? median(acc[s].step.map((x) => Math.abs(x - m))) / m : 0;
-  }));
+  // Large step-to-step changes mean the events are noise, not walking.
+  const jitter = stepTime && changes.length ? median(changes) / stepTime : 0;
+
+  const enough = stepTimes.length >= MIN_STEPS;
+  const untrustworthy = seen.length > 0 && (quality < 0.7 || jitter > 0.2);
+  const usable = !untrustworthy && enough;
+  const swapped = swaps > 0;
+  const sidesReliable = usable && !swapped && fps >= 12 && alternation >= 0.75;
 
   const problems = [];
-  const untrustworthy = seen.length > 0 && (quality < 0.7 || jitter > 0.2);
-  if (untrustworthy) problems.push('Tracking was unreliable, so no walking measurements are shown. Film again: side view, head to feet in frame, good light, nothing in front of the legs, one person.');
-  else if (!walkFrames) problems.push('No side-view walking found. Keep the whole body, including feet, in view.');
-  else if (stepTimes.length < 4) problems.push(`Only ${stepTimes.length} usable steps. Capture at least 4; more is better.`);
-  if (!untrustworthy && walkFrames && fps < 12) problems.push(`Low frame rate (${fps.toFixed(0)} per second). Timing is too coarse to judge symmetry.`);
-  if (!untrustworthy && pairs >= 4 && alternation < 0.75) problems.push('Left and right legs could not be told apart reliably.');
+  if (untrustworthy) problems.push('Tracking was unreliable, so no walking measurements are shown.');
+  else if (!walkFrames) problems.push('No side-view walking found.');
+  else if (!enough) problems.push(`Found ${stepTimes.length} usable step${stepTimes.length === 1 ? '' : 's'}. At least ${MIN_STEPS} are needed.`);
+  if (usable && fps < 12) problems.push(`Low frame rate (${fps.toFixed(0)} per second). Timing is too coarse to compare sides.`);
+  if (usable && swapped) problems.push('The tracker mixed up left and right, so the sides are not compared.');
+  else if (usable && pairs >= 4 && alternation < 0.75) problems.push('Left and right legs could not be told apart, so the sides are not compared.');
 
-  const usable = !untrustworthy && stepTimes.length >= 4;
+  // What to change next time, most useful first. Only given when something went wrong.
+  const share = (issue) => (seen.length ? seen.filter((f) => f.issue === issue).length / seen.length : 0);
+  const shake = jumpiness(good);
+  const tips = [];
+  if (!usable || !sidesReliable) {
+    if (frames.length && fps < 12) tips.push(`Only ${fps.toFixed(0)} pictures per second were captured; about 12 are needed. Close other apps and try again.`);
+    if (seen.length < 0.3 * frames.length) tips.push('Look straight at them: they were out of view for most of the recording.');
+    if (share('head') > 0.15) tips.push('Their head was cut off. Step back or look a little higher.');
+    if (share('feet') > 0.15) tips.push('Their feet were cut off. Step back or look a little lower.');
+    if (share('side') > 0.3) tips.push('They kept leaving the side of the view. Turn your head to follow, or stand further back.');
+    if (shake > 8) tips.push('The picture jumped a lot. Lean on a wall or sit, and keep your head still.');
+    if (!usable) tips.push('Ask them to walk back and forth the whole time, not just once past you.');
+  }
+
   const none = blank();
+  const sides = usable && !swapped;
   return {
     fps,
     steps: usable ? stepTimes.length : 0,
+    found: stepTimes.length,
     strikes,
     passes: segs.length,
     detected: frames.length ? walkFrames / frames.length : 0,
     quality,
+    shake,
     cadence: usable ? 60 / stepTime : null,
     stepTime: usable ? stepTime : null,
-    left: side(usable ? acc.L : none),
-    right: side(usable ? acc.R : none),
+    left: side(sides ? acc.L : none),
+    right: side(sides ? acc.R : none),
     trunkLean: usable ? median(lean) : null,
-    sidesReliable: usable && fps >= 12 && alternation >= 0.75,
+    sidesReliable,
     problems,
+    tips,
   };
 }
 
