@@ -79,8 +79,8 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 const button = (text, onclick, cls) => el('button', { onclick, class: cls }, text);
-const card = (c, flag) => el('div', { class: flag ? 'card flag' : 'card', tabindex: 0 },
-  el('b', {}, c.title), c.text && el('span', {}, c.text), c.next && el('span', {}, `Check next: ${c.next}`));
+const card = (c, caution) => el('div', { class: caution ? 'card caution' : 'card', tabindex: 0 },
+  el('b', {}, c.title), c.text && el('span', {}, c.text));
 // Plain instructions take the first focus, so a stray select never picks an answer.
 const say = (...lines) => el('div', { class: 'say', tabindex: 0 }, ...lines.map((t) => el('p', {}, t)));
 const heading = (text, step) => el('header', {}, step && el('small', {}, `Step ${step} of 5`), el('h1', {}, text));
@@ -166,7 +166,7 @@ const HOW = [
   ['2. About them', 'Choose sex and age range to compare with published averages, or skip.'],
   ['3. Time a walk', 'Mark 4, 6 or 10 m. Select start and stop as they cross the lines.'],
   ['4. Film from the side', `Stand still, 4–5 m from their path. They walk back and forth for ${RECORD_SECONDS} seconds.`],
-  ['5. Results', 'See what was measured, what to review and what to check next.'],
+  ['5. Results', 'See what was measured, and what was left out and why.'],
 ];
 
 const SCREENS = {
@@ -360,29 +360,27 @@ const SCREENS = {
     const { person, speed, result } = check;
     const gait = result && gaitReport(result, person);
     const timed = speed != null ? speedReport(speed, person) : null;
-    const flags = gait?.flags ?? [];
     const lines = [...(timed?.lines ?? []), ...(gait?.lines ?? [])];
     const usable = result?.steps >= MIN_STEPS;
-    const summary = headline({ flags: flags.length, measured: usable || timed });
+    const summary = headline(usable || timed);
     const skipped = skippedComparisons({ person, speed, r: result });
     const redo = check.filming && button(result ? 'Film again' : 'Film a walk', () => go('setup'), result && !usable ? 'main' : null);
     render(
       heading(summary, 5),
       card(EXPERIMENTAL, true),
       el('p', { class: 'dim' }, `${describePerson(person)}.`),
-      ...(gait?.notes ?? []).map((n) => card({ title: usable ? 'About this recording' : 'Recording not usable', text: n }, true)),
+      gait?.quality && card(gait.quality, true),
       result?.tips.length && card({ title: 'Next time', text: result.tips.slice(0, 3).join(' ') }),
       result && !usable && redo,
       skipped.length && card({ title: 'Not compared', text: skipped.join(' ') }),
-      ...flags.map((f) => card(f, true)),
       ...lines.map((l) => card(l, false)),
-      result && card({ title: `Usable steps: ${result.found} (at least ${MIN_STEPS} needed)`, text: `${result.passes ? `In ${result.passes} stretch${result.passes === 1 ? '' : 'es'} of walking.` : 'No walking found.'} Whole body in view for ${Math.round(100 * result.wholeBody)}% of the recording, ${result.fps.toFixed(0)} pictures per second.` }),
+      result && card({ title: usable ? `Usable steps: ${result.found} (at least ${MIN_STEPS} needed)` : `Steps picked out: ${result.found}, none used`, text: `${result.passes ? `In ${result.passes} stretch${result.passes === 1 ? '' : 'es'} of walking.` : 'No steps picked out.'} Whole body in view for ${Math.round(100 * result.wholeBody)}% of the recording, ${result.fps.toFixed(0)} pictures per second.` }),
       card({ title: 'Limits', text: NOT_ASSESSED }),
       (usable || !result) && redo,
       button(timed ? 'Time again' : 'Time a walk', () => go('timed')),
       button('Change sex or age', () => { check.editing = true; go('sex'); }),
       !GLASSES && navigator.clipboard && button('Copy report', (e) => {
-        const text = [`Gait Check: ${describePerson(person)}`, `${EXPERIMENTAL.title}. ${EXPERIMENTAL.text}`, summary, skipped.length && `Not compared: ${skipped.join(' ')}`, ...(gait?.notes ?? []), ...[...flags, ...lines].map((c) => `- ${c.title}: ${c.text}`), NOT_ASSESSED].filter(Boolean).join('\n');
+        const text = [`Gait Check: ${describePerson(person)}`, `${EXPERIMENTAL.title}. ${EXPERIMENTAL.text}`, summary, skipped.length && `Not compared: ${skipped.join(' ')}`, gait?.quality && `${gait.quality.title}. ${gait.quality.text}`, ...lines.map((c) => `- ${c.title}: ${c.text}`), NOT_ASSESSED].filter(Boolean).join('\n');
         navigator.clipboard.writeText(text).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed'; });
       }),
       button('Finish and clear', () => { check = newCheck(); go('home'); }),

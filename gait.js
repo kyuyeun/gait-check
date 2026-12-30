@@ -342,15 +342,15 @@ export function analyze(frames) {
   const sidesReliable = usable && !swapped && fps >= 12 && alternation >= 0.75;
 
   const problems = [];
-  if (untrustworthy) problems.push('Tracking was unreliable, so no walking measurements are shown.');
-  else if (!good.length) problems.push('No whole-body side view found.');
-  else if (!bouts.length) problems.push('Someone was tracked, but no walking was found.');
-  else if (tooManyMissed) problems.push('One foot was rarely seen passing the other, so steps were probably missed. Very uneven or step-to walking cannot be measured.');
-  else if (ambiguous) problems.push('The tracker mixed up left and right, so slow steps cannot be told from missed ones.');
-  else if (!enough) problems.push(`Found ${stepTimes.length} usable step${stepTimes.length === 1 ? '' : 's'}. At least ${MIN_STEPS} are needed.`);
-  if (usable && fps < 12) problems.push(`Low frame rate (${fps.toFixed(0)} per second). Timing is too coarse to compare sides.`);
-  if (usable && swapped) problems.push('The tracker mixed up left and right, so the sides are not compared.');
-  else if (usable && pairs >= 4 && alternation < 0.75) problems.push('Left and right legs could not be told apart, so the sides are not compared.');
+  if (untrustworthy) problems.push('The body tracking was unreliable, so no walking measurements are shown.');
+  else if (!good.length) problems.push('The camera did not get a whole-body side view.');
+  else if (!bouts.length) problems.push('Someone was tracked, but the app could not pick out any steps.');
+  else if (tooManyMissed) problems.push('The app could not follow both feet, so it probably missed steps. No walking measurements are shown.');
+  else if (ambiguous) problems.push('The tracker mixed up left and right, so missed steps cannot be ruled out. No walking measurements are shown.');
+  else if (!enough) problems.push(`The app picked out ${stepTimes.length} usable step${stepTimes.length === 1 ? '' : 's'}. At least ${MIN_STEPS} are needed.`);
+  if (usable && fps < 12) problems.push(`Low frame rate (${fps.toFixed(0)} per second). Timing is too coarse, so left and right are not shown.`);
+  if (usable && swapped) problems.push('The tracker mixed up left and right, so the sides are not shown.');
+  else if (usable && pairs >= 4 && alternation < 0.75) problems.push('The tracker could not tell the legs apart, so the sides are not shown.');
 
   // What to change next time, most useful first. Only given when something went wrong.
   const share = (issue, of = counted) => (of.length ? of.filter((f) => f.issue === issue).length / of.length : 0);
@@ -367,7 +367,6 @@ export function analyze(frames) {
   }
 
   const none = blank();
-  const sides = usable && !swapped;
   return {
     fps,
     steps: usable ? stepTimes.length : 0,
@@ -380,8 +379,8 @@ export function analyze(frames) {
     shake,
     cadence: usable ? 60 / stepTime : null,
     stepTime: usable ? stepTime : null,
-    left: side(sides ? acc.L : none),
-    right: side(sides ? acc.R : none),
+    left: side(sidesReliable ? acc.L : none),
+    right: side(sidesReliable ? acc.R : none),
     trunkLean: usable ? median(lean) : null,
     sidesReliable,
     problems,
