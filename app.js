@@ -223,7 +223,7 @@ const SCREENS = {
     };
     render(
       heading('Their age range', 2),
-      say('Choose one, or skip. Without it, averages and older-adult cutoffs are left out.'),
+      say('Choose one, or skip. Without it, averages are left out.'),
       el('div', { class: 'grid' }, ...AGES.map((a) => button(a, pick(a)))),
       button('Skip: don\'t compare', pick(null)),
       backButton(),
@@ -360,7 +360,7 @@ const SCREENS = {
     const { person, speed, result } = check;
     const gait = result && gaitReport(result, person);
     const timed = speed != null ? speedReport(speed, person) : null;
-    const flags = [...(timed?.flags ?? []), ...(gait?.flags ?? [])];
+    const flags = gait?.flags ?? [];
     const lines = [...(timed?.lines ?? []), ...(gait?.lines ?? [])];
     const usable = result?.steps >= MIN_STEPS;
     const summary = headline({ flags: flags.length, measured: usable || timed });

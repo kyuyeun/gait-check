@@ -18,11 +18,7 @@ const CADENCE = {
 export const CUTOFF = { stance: 1.05, swing: 1.06, stepLen: 1.08 };
 
 export const SOURCES = [
-  ['Studenski 2011, JAMA 305:50', 'Gait speed and survival, 34,485 adults 65+. 1.0 m/s or more: survival longer than expected. About 0.8: median.', '21205966'],
-  ['Cruz-Jentoft 2019, Age Ageing 48:16', 'EWGSOP2: gait speed 0.8 m/s or less indicates severe sarcopenia when low muscle strength and quantity are also present.', '30312372'],
-  ['Fritz & Lusardi 2009, J Geriatr Phys Ther 32:46', 'Walking speed as the "sixth vital sign".', '20039582'],
   ['Bohannon & Williams Andrews 2011, Physiotherapy 97:182', 'Normal walking speed by age and sex, 23,111 healthy adults.', '21820535'],
-  ['Perera 2006, J Am Geriatr Soc 54:743', 'Change in gait speed: about 0.05 m/s is small but meaningful, 0.10 m/s substantial.', '16696738'],
   ['Hollman 2011, Gait Posture 34:111', 'Gait norms for healthy adults over 70.', '21531139'],
   ['Patterson 2010, Gait Posture 31:241', 'Symmetry ratio for step length, swing and stance time.', '19932621'],
   ['Zeni 2008, Gait Posture 27:710', 'Finding heel strike and toe-off from positions.', '17723303'],
@@ -53,10 +49,7 @@ export function skippedComparisons({ person, speed, r }) {
   const unchosen = [!person.sex && 'sex', !person.age && 'age'].filter(Boolean).join(' and ');
   const out = [];
   if (speed == null) out.push('Speed: not timed.');
-  else {
-    if (unchosen) out.push(`Speed against average: ${unchosen} not chosen.`);
-    if (!person.age) out.push('Older-adult speed cutoffs: age not chosen.');
-  }
+  else if (unchosen) out.push(`Speed against average: ${unchosen} not chosen.`);
   if (!r) out.push('Rhythm and left against right: not filmed.');
   else if (!walked) out.push('Rhythm and left against right: recording not usable.');
   else {
@@ -71,36 +64,18 @@ export function skippedComparisons({ person, speed, r }) {
   return out;
 }
 
+// The measured speed and, only if both were chosen, the published average. There are no
+// cutoffs or health statements: the app is unvalidated, so they could read as findings.
 export function speedReport(speed, patient) {
-  const ageIndex = AGES.indexOf(patient.age); // -1 when not chosen
-  const norm = SPEED[patient.sex]?.[ageIndex];
-  const lines = [{
-    title: `Speed ${speed.toFixed(2)} m/s`,
-    text: norm
-      ? `${Math.round((100 * speed) / norm)}% of the ${norm.toFixed(2)} m/s average for ${patient.sex === 'M' ? 'men' : 'women'} ${patient.age} (Bohannon 2011).`
-      : 'Not compared with an average. That needs both sex and age range.',
-  }];
-  const flags = [];
-  const change = { title: 'Tracking change', text: 'Between visits, 0.05 m/s is a small meaningful change and 0.10 m/s substantial (Perera 2006, older adults).' };
-  if (ageIndex < 0) {
-    lines.push({ title: 'Speed cutoffs not applied', text: 'The 0.8 and 1.0 m/s cutoffs come from older adults. Choose an age range to apply them.' }, change);
-    return { lines, flags };
-  }
-  // Survival and sarcopenia evidence is from older adults.
-  const oldEnough = ageIndex >= AGES.indexOf('60-69');
-  if (speed <= 0.8) flags.push({
-    title: 'Slow walking speed',
-    text: oldEnough
-      ? (speed < 0.6
-        ? 'Below 0.6 m/s: proposed marker of higher likelihood of poor health and function (Studenski 2011).'
-        : 'At or below 0.8 m/s: EWGSOP2 performance cutoff (Cruz-Jentoft 2019).')
-      : 'At or below 0.8 m/s. The published cutoffs come from older adults; for this age it is far under average.',
-    next: 'Screen fall risk, lower-limb strength and endurance.',
-  });
-  else if (speed < 1.0 && oldEnough) lines.push({ title: 'Between 0.8 and 1.0 m/s', text: 'Above the 0.8 cutoff, below the 1.0 m/s linked with better than expected survival after 65 (Studenski 2011).' });
-  else if (speed >= 1.0 && oldEnough) lines.push({ title: '1.0 m/s or more', text: 'In adults 65+, linked with longer than expected survival (Studenski 2011).' });
-  lines.push(change);
-  return { lines, flags };
+  const norm = SPEED[patient.sex]?.[AGES.indexOf(patient.age)];
+  return {
+    lines: [{
+      title: `Speed ${speed.toFixed(2)} m/s`,
+      text: norm
+        ? `${Math.round((100 * speed) / norm)}% of the ${norm.toFixed(2)} m/s average for ${patient.sex === 'M' ? 'men' : 'women'} ${patient.age} (Bohannon 2011).`
+        : 'Not compared with an average. That needs both sex and age range.',
+    }],
+  };
 }
 
 const fmt = (x, d = 2) => (x == null ? 'n/a' : x.toFixed(d));
