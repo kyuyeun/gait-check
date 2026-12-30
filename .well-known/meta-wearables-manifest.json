@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Gait Check",
+  "description": "Side-view walking screen for clinicians. Not a diagnosis.",
+  "appearance": {
+    "theme_color": "#1F9D78",
+    "icon": { "src": "../icon.svg", "type": "monochrome" }
+  }
+}
