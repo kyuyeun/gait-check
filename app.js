@@ -374,7 +374,7 @@ const SCREENS = {
       result && !usable && redo,
       ...flags.map((f) => card(f, true)),
       ...lines.map((l) => card(l, false)),
-      result && card({ title: `Usable steps: ${result.found} (at least ${MIN_STEPS} needed)`, text: `${result.fps.toFixed(0)} pictures per second. Whole body in view for ${Math.round(100 * result.detected)}% of the recording.` }),
+      result && card({ title: `Usable steps: ${result.found} (at least ${MIN_STEPS} needed)`, text: `${result.passes ? `In ${result.passes} stretch${result.passes === 1 ? '' : 'es'} of walking.` : 'No walking found.'} Whole body in view for ${Math.round(100 * result.wholeBody)}% of the recording, ${result.fps.toFixed(0)} pictures per second.` }),
       card({ title: 'Limits', text: `${NOT_ASSESSED} Not clinically validated.` }),
       (usable || !result) && redo,
       button(timed ? 'Time again' : 'Time a walk', () => go('timed')),
