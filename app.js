@@ -1,6 +1,6 @@
 import { analyze, framing, MIN_STEPS } from './gait.js?v=2';
 import { createTracking } from './loader.js?v=2';
-import { AGES, SOURCES, NOT_ASSESSED, describePerson, gaitReport, headline, newPerson, speedReport } from './refs.js?v=2';
+import { AGES, EXPERIMENTAL, SOURCES, NOT_ASSESSED, describePerson, gaitReport, headline, newPerson, skippedComparisons, speedReport } from './refs.js?v=2';
 
 const RECORD_SECONDS = 15;
 const MAX_FILE_SECONDS = 30;
@@ -178,7 +178,7 @@ const SCREENS = {
       button('How it works', () => go('help')),
       button('Sources and limits', () => go('sources')),
       trackingStrip(),
-      el('p', { class: 'dim' }, 'For clinicians and students. Not a diagnosis. Needs internet.'),
+      el('p', { class: 'dim' }, 'Experimental. Not clinically validated, not for assessment. Needs internet.'),
     );
   },
 
@@ -363,24 +363,26 @@ const SCREENS = {
     const flags = [...(timed?.flags ?? []), ...(gait?.flags ?? [])];
     const lines = [...(timed?.lines ?? []), ...(gait?.lines ?? [])];
     const usable = result?.steps >= MIN_STEPS;
-    const summary = headline({ flags: flags.length, measured: usable || timed, person });
-    const skipped = [!timed && 'speed', !usable && 'walking pattern'].filter(Boolean);
+    const summary = headline({ flags: flags.length, measured: usable || timed });
+    const skipped = skippedComparisons({ person, speed, r: result });
     const redo = check.filming && button(result ? 'Film again' : 'Film a walk', () => go('setup'), result && !usable ? 'main' : null);
     render(
       heading(summary, 5),
-      el('p', { class: 'dim' }, `${describePerson(person)}.${skipped.length ? ` Not measured: ${skipped.join(' and ')}.` : ''}`),
+      card(EXPERIMENTAL, true),
+      el('p', { class: 'dim' }, `${describePerson(person)}.`),
       ...(gait?.notes ?? []).map((n) => card({ title: usable ? 'About this recording' : 'Recording not usable', text: n }, true)),
       result?.tips.length && card({ title: 'Next time', text: result.tips.slice(0, 3).join(' ') }),
       result && !usable && redo,
+      skipped.length && card({ title: 'Not compared', text: skipped.join(' ') }),
       ...flags.map((f) => card(f, true)),
       ...lines.map((l) => card(l, false)),
       result && card({ title: `Usable steps: ${result.found} (at least ${MIN_STEPS} needed)`, text: `${result.passes ? `In ${result.passes} stretch${result.passes === 1 ? '' : 'es'} of walking.` : 'No walking found.'} Whole body in view for ${Math.round(100 * result.wholeBody)}% of the recording, ${result.fps.toFixed(0)} pictures per second.` }),
-      card({ title: 'Limits', text: `${NOT_ASSESSED} Not clinically validated.` }),
+      card({ title: 'Limits', text: NOT_ASSESSED }),
       (usable || !result) && redo,
       button(timed ? 'Time again' : 'Time a walk', () => go('timed')),
       button('Change sex or age', () => { check.editing = true; go('sex'); }),
       !GLASSES && navigator.clipboard && button('Copy report', (e) => {
-        const text = [`Gait Check: ${describePerson(person)}`, summary, ...(gait?.notes ?? []), ...[...flags, ...lines].map((c) => `- ${c.title}: ${c.text}`), NOT_ASSESSED, 'Not clinically validated.'].join('\n');
+        const text = [`Gait Check: ${describePerson(person)}`, `${EXPERIMENTAL.title}. ${EXPERIMENTAL.text}`, summary, skipped.length && `Not compared: ${skipped.join(' ')}`, ...(gait?.notes ?? []), ...[...flags, ...lines].map((c) => `- ${c.title}: ${c.text}`), NOT_ASSESSED].filter(Boolean).join('\n');
         navigator.clipboard.writeText(text).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Copy failed'; });
       }),
       button('Finish and clear', () => { check = newCheck(); go('home'); }),
@@ -390,7 +392,7 @@ const SCREENS = {
   sources() {
     render(
       heading('Sources and limits'),
-      card({ title: 'Not a medical device', text: 'Not clinically validated or cleared. Use it to prompt your own assessment. Healthy-population references may not fit your patient.' }, true),
+      card({ title: 'Not a medical device', text: 'Experimental. Not clinically validated or cleared, and not for assessing anyone. Healthy-population references may not fit your patient.' }, true),
       card({ title: 'How steps are counted', text: 'Each time the heels are furthest apart. This is the app\'s own method, tested only on simulated walking. Very short, shuffling steps can be missed.' }),
       ...SOURCES.map(([title, text, pmid]) => card({ title, text: `${text} PMID ${pmid}.` })),
       backButton(),

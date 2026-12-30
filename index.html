@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Side-view gait screening aid for physical therapy.">
+<meta name="description" content="Experimental side-view walking measurements. Not clinically validated.">
+<!-- The page may fetch only these four body-tracking files. This also stops the tracking
+     library's usage reports to Google. Keep the addresses in step with loader.js. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src blob: data: https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm/vision_wasm_internal.js https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm/vision_wasm_internal.wasm https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task; img-src 'self' data: blob:; media-src blob:; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="application-name" content="Gait Check">
 <meta name="mrbd-web-app-capable" content="yes">
 <title>Gait Check</title>

@@ -35,11 +35,40 @@ export const newPerson = () => ({ sex: null, age: null });
 export const describePerson = ({ sex, age }) =>
   `${sex === 'M' ? 'Male' : sex === 'F' ? 'Female' : 'Sex not chosen'}, ${age ? `age ${age}` : 'age not chosen'}`;
 
-export function headline({ flags, measured, person }) {
+// Says what the screen holds, never that a walk is fine: having no flag is not a finding.
+export function headline({ flags, measured }) {
   if (flags) return `${flags} item${flags > 1 ? 's' : ''} to review`;
-  if (!measured) return 'Not enough to evaluate';
-  if (!person.sex || !person.age) return 'No flags, some comparisons skipped';
-  return 'No flags in what was measured';
+  return measured ? 'Walk measurements' : 'Not enough to measure';
+}
+
+export const EXPERIMENTAL = {
+  title: 'Experimental: not for assessment',
+  text: 'Not clinically validated. An unflagged result does not mean the walk is normal. Do not base any decision on it.',
+};
+
+// Everything that was not measured or not compared, each with its reason. r: the recording's
+// result, or null when nothing was filmed.
+export function skippedComparisons({ person, speed, r }) {
+  const walked = r?.cadence != null;
+  const unchosen = [!person.sex && 'sex', !person.age && 'age'].filter(Boolean).join(' and ');
+  const out = [];
+  if (speed == null) out.push('Speed: not timed.');
+  else {
+    if (unchosen) out.push(`Speed against average: ${unchosen} not chosen.`);
+    if (!person.age) out.push('Older-adult speed cutoffs: age not chosen.');
+  }
+  if (!r) out.push('Rhythm and left against right: not filmed.');
+  else if (!walked) out.push('Rhythm and left against right: recording not usable.');
+  else {
+    if (unchosen) out.push(`Cadence against average: ${unchosen} not chosen.`);
+    else if (!CADENCE[person.sex]?.[person.age]) out.push('Cadence against average: no published range loaded for this age.');
+    if (!r.sidesReliable) out.push('Left against right: the sides could not be measured reliably.');
+    else {
+      const thin = SIDES.filter(([, key, , count]) => ratio(r.left[key], r.right[key]) == null || !(r.left[count] >= 4 && r.right[count] >= 4));
+      if (thin.length) out.push(`Left against right for ${thin.map(([name]) => name.toLowerCase()).join(', ')}: too few clean steps.`);
+    }
+  }
+  return out;
 }
 
 export function speedReport(speed, patient) {
@@ -76,6 +105,12 @@ export function speedReport(speed, patient) {
 
 const fmt = (x, d = 2) => (x == null ? 'n/a' : x.toFixed(d));
 
+const SIDES = [
+  ['Stance time', 'stance', 's', 'n'],
+  ['Swing time', 'swing', 's', 'n'],
+  ['Step length', 'stepLen', 'leg lengths', 'nStep'],
+];
+
 export function gaitReport(r, patient) {
   const lines = [];
   const flags = [];
@@ -98,12 +133,7 @@ export function gaitReport(r, patient) {
     });
   }
 
-  const sym = [
-    ['Stance time', 'stance', 's', 'n'],
-    ['Swing time', 'swing', 's', 'n'],
-    ['Step length', 'stepLen', 'leg lengths', 'nStep'],
-  ];
-  for (const [name, key, unit, count] of sym) {
+  for (const [name, key, unit, count] of SIDES) {
     const L = r.left[key];
     const R = r.right[key];
     const q = ratio(L, R);
